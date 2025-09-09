@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>รายงานจาก Google Sheets</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+</head>
+<body class="bg-gray-100 min-h-screen">
+  <div class="max-w-5xl mx-auto py-10" id="reportContent">
+    <h1 class="text-2xl font-bold mb-6 text-center">📊 รายงานการใช้งานแชทบอท</h1>
+
+    <div class="bg-white p-6 rounded-xl shadow mb-8">
+      <h2 class="text-lg font-semibold mb-4">คำถามยอดนิยม</h2>
+      <table class="w-full border-collapse hidden" id="faqTable">
+        <thead>
+          <tr class="bg-gray-200">
+            <th class="border px-4 py-2 text-left">คำถาม</th>
+            <th class="border px-4 py-2 text-center">จำนวนครั้ง</th>
+          </tr>
+        </thead>
+        <tbody></tbody>
+      </table>
+    </div>
+
+    <div class="bg-white p-6 rounded-xl shadow mb-8">
+      <h2 class="text-lg font-semibold mb-4">กราฟคำถามยอดนิยม</h2>
+      <canvas id="faqChart"></canvas>
+    </div>
+
+    <div class="text-center">
+      <button id="downloadPdf" class="px-4 py-2 bg-green-500 text-white rounded hover:bg-green-600 transition">📄 ดาวน์โหลด PDF</button>
+    </div>
+  </div>
+
+<script>
+const SHEET_ID = '1oVKjANdnS0BeBiT-EMjbk8SUIBXDBLR5datFd4Dp4Wc';
+const RANGE = 'Sheet1!A1:B20';
+const API_KEY = 'AIzaSyA98s0js2M4D9y4MGZE4qwnrFTah45jRoQ';
+
+let chartInstance;
+
+async function fetchSheetData() {
+  const url = `https://sheets.googleapis.com/v4/spreadsheets/${SHEET_ID}/values/${RANGE}?key=${API_KEY}`;
+  const res = await fetch(url);
+  const data = await res.json();
+  if (!data.values || data.values.length < 2) return [];
+
+  // ดึง column คำถาม (สมมติเป็น column A)
+  const questions = data.values.slice(1).map(r => r[0].trim());
+
+  // นับจำนวนครั้งแต่ละคำถาม
+  const counts = {};
+  questions.forEach(q => {
+    counts[q] = (counts[q] || 0) + 1;
+  });
+
+  // แปลงเป็น array ของ object { question, count }
+  const rows = Object.keys(counts).map(q => ({ question: q, count: counts[q] }));
+
+  return rows;
+}
+
+async function renderReport() {
+  const rows = await fetchSheetData();
+  if(rows.length === 0) {
+    document.getElementById('faqTable').parentElement.insertAdjacentHTML('afterbegin', 
+      '<p class="text-center text-red-500 font-semibold">ไม่พบข้อมูลใน Google Sheet</p>'
+    );
+    return;
+  }
+
+  // แสดงตาราง
+  const table = document.getElementById('faqTable');
+  const tbody = table.querySelector('tbody');
+  tbody.innerHTML = '';
+  rows.forEach(r => {
+    const tr = document.createElement('tr');
+    tr.innerHTML = `<td class="border px-4 py-2">${r.question}</td>
+                    <td class="border px-4 py-2 text-center">${r.count}</td>`;
+    tbody.appendChild(tr);
+  });
+  table.classList.remove('hidden');
+
+  // สร้างกราฟ
+  const ctx = document.getElementById('faqChart').getContext('2d');
+  const gradient = ctx.createLinearGradient(0, 0, 0, 400);
+  gradient.addColorStop(0, 'rgba(59, 130, 246, 0.8)');
+  gradient.addColorStop(1, 'rgba(59, 130, 246, 0.3)');
+  
+  if(chartInstance) chartInstance.destroy();
+  chartInstance = new Chart(ctx, {
+    type: 'bar',
+    data: {
+      labels: rows.map(r => r.question),
+      datasets: [{
+        label: 'จำนวนครั้ง',
+        data: rows.map(r => r.count),
+        backgroundColor: gradient,
+        borderRadius: 6
+      }]
+    },
+    options: {
+      responsive: true,
+      plugins: { legend: { display: false }, tooltip: { enabled: true } },
+      scales: { y: { beginAtZero: true } }
+    }
+  });
+}
+
+renderReport();
+
+// ดาวน์โหลด PDF
+document.getElementById('downloadPdf').addEventListener('click', async () => {
+  const { jsPDF } = window.jspdf;
+  const doc = new jsPDF('p', 'pt', 'a4');
+  const element = document.getElementById('reportContent');
+
+  // ตั้งความกว้างสำหรับ A4
+  const originalWidth = element.style.width;
+  element.style.width = '794px';
+
+  // แปลง HTML เป็น canvas
+  const canvas = await html2canvas(element, { scale: 3 });
+  element.style.width = originalWidth;
+
+  const imgData = canvas.toDataURL('image/png');
+
+  const imgProps = doc.getImageProperties(imgData);
+  const pdfWidth = doc.internal.pageSize.getWidth();
+  const pdfHeight = (imgProps.height * pdfWidth) / imgProps.width;
+
+  let heightLeft = pdfHeight;
+  let position = 0;
+
+  // วนใส่ภาพลงหลายหน้า
+  while (heightLeft > 0) {
+    doc.addImage(imgData, 'PNG', 0, position, pdfWidth, pdfHeight);
+    heightLeft -= doc.internal.pageSize.getHeight();
+    if (heightLeft > 0) {
+      doc.addPage();
+      position = -doc.internal.pageSize.getHeight() * (pdfHeight / doc.internal.pageSize.getHeight());
+    }
+  }
+
+  doc.save('report_chatbot.pdf');
+});
+
+</script>
+</body>
+</html>
